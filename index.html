@@ -1,0 +1,52 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Numerology Worksheet Generator</title>
+  <link rel="stylesheet" href="style.css" />
+  <script src="https://unpkg.com/pdf-lib@1.17.1/dist/pdf-lib.min.js" defer></script>
+  <script src="https://unpkg.com/@pdf-lib/fontkit@1.1.1/dist/fontkit.umd.min.js" defer></script>
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <header class="toolbar">
+    <div class="toolbar-group">
+      <label class="kua-label" title="Used for Lucky/Kua number when auto-filling from DOB">
+        Lucky/Kua:
+        <select id="gender-select">
+          <option value="none">Manual</option>
+          <option value="M">Male</option>
+          <option value="F">Female</option>
+        </select>
+      </label>
+      <label class="check-label" title="Include Life Path, Destiny, and Lucky numbers inside the Blank Lo Shu Grid">
+        <input type="checkbox" id="include-derived" checked />
+        Add LP/D/K to grid
+      </label>
+      <button id="btn-autofill" type="button">Auto-Fill from DOB</button>
+    </div>
+
+    <div class="toolbar-group name-sums" id="name-sums" aria-live="polite">
+      <span id="sum-current">Current: —</span>
+      <span class="sep">|</span>
+      <span id="sum-corrected">Corrected: —</span>
+    </div>
+
+    <div class="toolbar-group">
+      <button id="btn-calibrate" type="button">Calibration</button>
+      <button id="btn-clear" type="button">Clear</button>
+      <button id="btn-export" type="button" class="primary">Export Exact PDF</button>
+    </div>
+  </header>
+
+  <div id="status-banner" class="status-banner" hidden></div>
+
+  <main class="stage">
+    <div id="sheet" class="sheet">
+      <img id="template-img" src="./assets/template.jpg" alt="Numerology Guidance Client Worksheet Template" />
+      <div id="overlay-layer"></div>
+    </div>
+  </main>
+</body>
+</html>

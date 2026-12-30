@@ -1,0 +1,213 @@
+:root {
+  --ink: #144d23;
+  --toolbar-bg: #111813;
+  --toolbar-border: #283b2e;
+  --btn-bg: #1f2e24;
+  --btn-border: #385240;
+  --btn-primary: #1c6b34;
+  --btn-primary-border: #2e9a4f;
+  --text: #eef3ef;
+  --muted: #b3c4b7;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  background: #0e1310;
+  color: var(--text);
+  min-height: 100vh;
+}
+
+.toolbar {
+  position: sticky;
+  top: 0;
+  z-index: 30;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 10px 16px;
+  padding: 10px 14px;
+  background: rgba(17, 24, 19, 0.96);
+  backdrop-filter: blur(8px);
+  border-bottom: 1px solid var(--toolbar-border);
+}
+
+.toolbar-group {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.toolbar button,
+.toolbar select {
+  padding: 7px 12px;
+  border-radius: 6px;
+  border: 1px solid var(--btn-border);
+  background: var(--btn-bg);
+  color: var(--text);
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.toolbar button:hover {
+  filter: brightness(1.12);
+}
+
+.toolbar button:disabled {
+  opacity: 0.6;
+  cursor: wait;
+}
+
+.toolbar button.primary {
+  background: var(--btn-primary);
+  border-color: var(--btn-primary-border);
+  font-weight: 600;
+}
+
+.toolbar button.active {
+  background: #7f1d1d;
+  border-color: #dc2626;
+}
+
+.kua-label,
+.check-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.name-sums {
+  padding: 5px 10px;
+  border-radius: 6px;
+  background: #162019;
+  border: 1px solid var(--toolbar-border);
+  font-size: 12px;
+  color: #cfe3d4;
+}
+
+.name-sums .sep {
+  opacity: 0.4;
+}
+
+.status-banner {
+  max-width: 680px;
+  margin: 12px auto 0;
+  padding: 8px 14px;
+  border-radius: 6px;
+  font-size: 13px;
+  text-align: center;
+  background: #1c3123;
+  border: 1px solid #2e6b3f;
+  color: #d8f2de;
+}
+
+.status-banner.error {
+  background: #3d1818;
+  border-color: #9b2c2c;
+  color: #ffd8d8;
+}
+
+.stage {
+  display: flex;
+  justify-content: center;
+  padding: 20px 12px 56px;
+}
+
+.sheet {
+  position: relative;
+  width: min(100%, 660px);
+  container-type: inline-size;
+  box-shadow: 0 22px 60px rgba(0, 0, 0, 0.6);
+  border-radius: 2px;
+  overflow: hidden;
+  background: #fff;
+}
+
+#template-img {
+  display: block;
+  width: 100%;
+  height: auto;
+  user-select: none;
+  pointer-events: none;
+}
+
+#overlay-layer {
+  position: absolute;
+  inset: 0;
+}
+
+.field {
+  position: absolute;
+  background: transparent;
+  border: none;
+  outline: none;
+  padding: 0;
+  margin: 0;
+  color: var(--ink);
+  font-family: "Times New Roman", Times, Georgia, serif;
+  font-weight: 700;
+  line-height: 1;
+}
+
+.field:focus {
+  background: rgba(20, 77, 35, 0.08);
+  box-shadow: inset 0 -1px 0 rgba(20, 77, 35, 0.45);
+  border-radius: 2px;
+}
+
+.field.cell {
+  text-align: center;
+}
+
+.field.center {
+  text-align: center;
+}
+
+.field.multiline {
+  resize: none;
+  overflow: hidden;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+/* Shown only when Calibration mode is toggled ON */
+.calibrating .field {
+  outline: 1px dashed rgba(220, 38, 38, 0.9);
+  background: rgba(220, 38, 38, 0.08);
+}
+
+.calibrating::after {
+  content: "Calibration ON — click anywhere to log normalized x, y in DevTools Console (F12)";
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  right: 8px;
+  padding: 5px 8px;
+  border-radius: 4px;
+  background: rgba(127, 29, 29, 0.92);
+  color: #fff;
+  font-size: 11px;
+  text-align: center;
+  pointer-events: none;
+}
+
+@media (max-width: 600px) {
+  .toolbar {
+    justify-content: stretch;
+  }
+  .toolbar-group {
+    width: 100%;
+    justify-content: center;
+  }
+  .stage {
+    padding: 12px 6px 40px;
+  }
+}
