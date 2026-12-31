@@ -2,51 +2,372 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=3.0, user-scalable=yes, viewport-fit=cover" />
+  <meta name="robots" content="noindex, nofollow" />
   <title>Numerology Worksheet Generator</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Playfair:wght@700&family=Poppins:wght@400;500;600&family=Red+Hat+Mono:wght@500;600&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="style.css" />
   <script src="https://unpkg.com/pdf-lib@1.17.1/dist/pdf-lib.min.js" defer></script>
-  <script src="https://unpkg.com/@pdf-lib/fontkit@1.1.1/dist/fontkit.umd.min.js" defer></script>
   <script src="app.js" defer></script>
 </head>
 <body>
-  <header class="toolbar">
-    <div class="toolbar-group">
-      <label class="kua-label" title="Used for Lucky/Kua number when auto-filling from DOB">
-        Lucky/Kua:
-        <select id="gender-select">
-          <option value="none">Manual</option>
-          <option value="M">Male</option>
-          <option value="F">Female</option>
-        </select>
-      </label>
-      <label class="check-label" title="Include Life Path, Destiny, and Lucky numbers inside the Blank Lo Shu Grid">
-        <input type="checkbox" id="include-derived" checked />
-        Add LP/D/K to grid
-      </label>
-      <button id="btn-autofill" type="button">Auto-Fill from DOB</button>
+  <!-- Hidden file input for JSON draft/backup import -->
+  <input id="import-file-input" type="file" accept=".json,application/json" hidden />
+
+  <!-- ========================================================
+       VIEW 1: HOME / RECENTS DOCUMENT MANAGER
+       ======================================================== -->
+  <div id="home-view" class="home-view">
+    <div class="home-shell">
+      <!-- Hero Header -->
+      <header class="home-hero">
+        <div class="hero-top">
+          <div class="hero-copy">
+            <h1 class="hero-title">Numerology</h1>
+            <p class="hero-subtitle">Choose a worksheet to view, edit, or export.</p>
+          </div>
+          <div class="hero-emblem" aria-hidden="true">
+            <svg width="28" height="28" viewBox="0 0 32 32" fill="none" xmlns="http://www.w3.org/2000/svg">
+              <circle cx="16" cy="16" r="13" stroke="#C8A84B" stroke-width="1.25" stroke-dasharray="2 2"></circle>
+              <path d="M18.5 8.5C15.1 9.1 12.5 12.1 12.5 15.7C12.5 19.7 15.7 23 19.7 23C21.1 23 22.4 22.6 23.5 21.9C21.9 23.8 19.5 25 16.8 25C11.9 25 8 21.1 8 16.2C8 11.7 11.4 8 15.8 7.5C16.7 7.4 17.6 7.8 18.5 8.5Z" fill="#144D23"></path>
+              <path d="M21 9.5L21.7 11.3L23.5 12L21.7 12.7L21 14.5L20.3 12.7L18.5 12L20.3 11.3L21 9.5Z" fill="#C8A84B"></path>
+            </svg>
+          </div>
+        </div>
+
+        <!-- Stacked Pill CTAs -->
+        <div class="hero-actions">
+          <button id="btn-new-worksheet" type="button" class="pill-btn pill-primary">
+            <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M12 5v14M5 12h14"></path>
+            </svg>
+            <span>New Worksheet</span>
+          </button>
+
+          <button id="btn-import-draft" type="button" class="pill-btn pill-secondary">
+            <span>Import / Open Draft</span>
+          </button>
+        </div>
+      </header>
+
+      <!-- Main Rounded White Sheet Container -->
+      <main class="home-sheet">
+        <!-- TAB: Recents -->
+        <section id="tab-recents" class="tab-panel" aria-labelledby="recents-heading">
+          <div class="sheet-header">
+            <h2 id="recents-heading" class="sheet-title">Recents</h2>
+
+            <div class="controls-pill" role="toolbar" aria-label="Recents view controls">
+              <button id="btn-toggle-view" type="button" class="icon-pill-btn is-active" aria-label="Switch to list view" title="Toggle grid / list view">
+                <svg id="icon-view-grid" class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <rect x="3" y="3" width="7" height="7" rx="1.5"></rect>
+                  <rect x="14" y="3" width="7" height="7" rx="1.5"></rect>
+                  <rect x="3" y="14" width="7" height="7" rx="1.5"></rect>
+                  <rect x="14" y="14" width="7" height="7" rx="1.5"></rect>
+                </svg>
+                <svg id="icon-view-list" class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" hidden>
+                  <line x1="8" y1="6" x2="21" y2="6"></line>
+                  <line x1="8" y1="12" x2="21" y2="12"></line>
+                  <line x1="8" y1="18" x2="21" y2="18"></line>
+                  <line x1="3" y1="6" x2="3.01" y2="6"></line>
+                  <line x1="3" y1="12" x2="3.01" y2="12"></line>
+                  <line x1="3" y1="18" x2="3.01" y2="18"></line>
+                </svg>
+              </button>
+
+              <button id="btn-sort" type="button" class="icon-pill-btn" aria-label="Sort worksheets (Newest first)" title="Sort: Newest first">
+                <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M3 6h18"></path>
+                  <path d="M7 12h10"></path>
+                  <path d="M10 18h4"></path>
+                </svg>
+              </button>
+
+              <button id="btn-toggle-search" type="button" class="icon-pill-btn" aria-label="Search worksheets" aria-expanded="false" aria-controls="search-bar-wrap" title="Search">
+                <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <circle cx="11" cy="11" r="7"></circle>
+                  <line x1="20" y1="20" x2="16.2" y2="16.2"></line>
+                </svg>
+              </button>
+            </div>
+          </div>
+
+          <div class="recents-meta-row">
+            <span id="recents-count" class="meta-caption">0 worksheets</span>
+            <button id="btn-sort-label" type="button" class="sort-chip">Newest first</button>
+          </div>
+
+          <!-- Expandable Live Search Bar -->
+          <div id="search-bar-wrap" class="search-bar-wrap" hidden>
+            <div class="search-input-box">
+              <svg class="icon-sm search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <circle cx="11" cy="11" r="7"></circle>
+                <line x1="20" y1="20" x2="16.2" y2="16.2"></line>
+              </svg>
+              <input id="search-input" type="search" placeholder="Search name, DOB, or mobile..." aria-label="Search worksheets by client name, DOB, or mobile" autocomplete="off" />
+              <button id="btn-search-clear" type="button" class="search-clear-btn" aria-label="Clear search" hidden>
+                <svg class="icon-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true">
+                  <line x1="18" y1="6" x2="6" y2="18"></line>
+                  <line x1="6" y1="6" x2="18" y2="18"></line>
+                </svg>
+              </button>
+            </div>
+          </div>
+
+          <!-- Responsive Thumbnail Grid / List -->
+          <div id="recents-grid" class="recents-grid" aria-live="polite"></div>
+
+          <!-- Empty State (no saved docs or no search matches) -->
+          <div id="recents-empty" class="empty-state" hidden>
+            <div class="empty-icon" aria-hidden="true">
+              <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
+                <polyline points="14 2 14 8 20 8"></polyline>
+                <line x1="12" y1="18" x2="12" y2="12"></line>
+                <line x1="9" y1="15" x2="15" y2="15"></line>
+              </svg>
+            </div>
+            <h3 id="empty-title" class="empty-title">No worksheets yet</h3>
+            <p id="empty-body" class="empty-body">Create a new numerology consultation worksheet or import a saved .json draft to get started.</p>
+            <button id="btn-empty-action" type="button" class="pill-btn pill-primary pill-compact">
+              <span>+ New Worksheet</span>
+            </button>
+          </div>
+        </section>
+
+        <!-- TAB: Templates -->
+        <section id="tab-templates" class="tab-panel" aria-labelledby="templates-heading" hidden>
+          <div class="sheet-header">
+            <h2 id="templates-heading" class="sheet-title">Templates</h2>
+          </div>
+          <p class="panel-intro">Start a fresh client reading from the official worksheet layout.</p>
+
+          <article class="template-showcase">
+            <div class="template-thumb-wrap">
+              <img src="./assets/template.jpg" alt="Numerology Guidance Worksheet Template Preview" class="template-thumb-img" />
+            </div>
+            <div class="template-info">
+              <span class="template-tag">Client Consultation</span>
+              <h3 class="template-name">Numerology Guidance Worksheet</h3>
+              <p class="template-desc">Includes client details, Lo Shu Grid (4-9-2 / 3-5-7 / 8-1-6), key numbers, Chaldean &amp; Pythagorean name spelling correction, and 6 remedy lines. Exports as an exact vector-text PDF.</p>
+              <div class="template-specs">
+                <span class="mono-pill">873 × 1600</span>
+                <span class="mono-pill">Vector PDF</span>
+              </div>
+              <button id="btn-use-template" type="button" class="pill-btn pill-primary">
+                <span>Use Template</span>
+              </button>
+            </div>
+          </article>
+        </section>
+
+        <!-- TAB: Settings -->
+        <section id="tab-settings" class="tab-panel" aria-labelledby="settings-heading" hidden>
+          <div class="sheet-header">
+            <h2 id="settings-heading" class="sheet-title">Settings</h2>
+          </div>
+          <p class="panel-intro">All client worksheets are stored privately in this browser on your device.</p>
+
+          <div class="settings-card">
+            <div class="settings-row">
+              <div>
+                <h3 class="settings-row-title">Local Storage</h3>
+                <p id="settings-storage-info" class="settings-row-desc">0 worksheets saved on this device.</p>
+              </div>
+              <span class="mono-pill">Local</span>
+            </div>
+
+            <div class="settings-divider"></div>
+
+            <div class="settings-actions">
+              <button id="btn-export-backup" type="button" class="pill-btn pill-secondary">
+                <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+                  <polyline points="7 10 12 15 17 10"></polyline>
+                  <line x1="12" y1="15" x2="12" y2="3"></line>
+                </svg>
+                <span>Export All Backup (.json)</span>
+              </button>
+
+              <button id="btn-settings-import" type="button" class="pill-btn pill-subtle">
+                <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+                  <polyline points="17 8 12 3 7 8"></polyline>
+                  <line x1="12" y1="3" x2="12" y2="15"></line>
+                </svg>
+                <span>Import Backup (.json)</span>
+              </button>
+
+              <button id="btn-clear-all-docs" type="button" class="pill-btn pill-danger">
+                <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <polyline points="3 6 5 6 21 6"></polyline>
+                  <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"></path>
+                  <path d="M10 11v6M14 11v6"></path>
+                  <path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"></path>
+                </svg>
+                <span>Clear All Saved Documents</span>
+              </button>
+            </div>
+          </div>
+
+          <p class="settings-footnote">Tip: Export a JSON backup periodically before clearing browser data or switching devices.</p>
+        </section>
+      </main>
     </div>
 
-    <div class="toolbar-group name-sums" id="name-sums" aria-live="polite">
-      <span id="sum-current">Current: —</span>
-      <span class="sep">|</span>
-      <span id="sum-corrected">Corrected: —</span>
+    <!-- Floating Translucent Pill Bottom Navigation -->
+    <nav class="floating-nav" aria-label="Primary navigation">
+      <div class="floating-nav-pill" role="tablist" aria-label="App sections">
+        <button id="nav-tab-recents" type="button" role="tab" aria-selected="true" aria-controls="tab-recents" class="nav-tab is-active" data-tab="recents">
+          <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="9"></circle>
+            <polyline points="12 7 12 12 15.5 14"></polyline>
+          </svg>
+          <span>Recents</span>
+        </button>
+
+        <button id="nav-tab-templates" type="button" role="tab" aria-selected="false" aria-controls="tab-templates" class="nav-tab" data-tab="templates">
+          <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
+            <polyline points="14 2 14 8 20 8"></polyline>
+            <line x1="16" y1="13" x2="8" y2="13"></line>
+            <line x1="16" y1="17" x2="8" y2="17"></line>
+          </svg>
+          <span>Templates</span>
+        </button>
+
+        <button id="nav-tab-settings" type="button" role="tab" aria-selected="false" aria-controls="tab-settings" class="nav-tab" data-tab="settings">
+          <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <line x1="4" y1="21" x2="4" y2="14"></line>
+            <line x1="4" y1="10" x2="4" y2="3"></line>
+            <line x1="12" y1="21" x2="12" y2="12"></line>
+            <line x1="12" y1="8" x2="12" y2="3"></line>
+            <line x1="20" y1="21" x2="20" y2="16"></line>
+            <line x1="20" y1="12" x2="20" y2="3"></line>
+            <line x1="1" y1="14" x2="7" y2="14"></line>
+            <line x1="9" y1="8" x2="15" y2="8"></line>
+            <line x1="17" y1="16" x2="23" y2="16"></line>
+          </svg>
+          <span>Settings</span>
+        </button>
+      </div>
+    </nav>
+  </div>
+
+  <!-- ========================================================
+       VIEW 2: WORKSPACE / WORKSHEET EDITOR
+       ======================================================== -->
+  <div id="editor-view" class="editor-view" hidden>
+    <!-- Sticky Minimalist Top Bar -->
+    <header class="editor-topbar">
+      <div class="editor-topbar-inner">
+        <button id="btn-back-recents" type="button" class="back-pill-btn">
+          <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <polyline points="15 18 9 12 15 6"></polyline>
+          </svg>
+          <span>Recents</span>
+        </button>
+
+        <div class="editor-title-wrap">
+          <h2 id="editor-doc-title" class="editor-doc-title">Untitled Worksheet</h2>
+          <span id="save-status" class="editor-save-status" aria-live="polite">Saved</span>
+        </div>
+
+        <button id="btn-export" type="button" class="export-pill-btn">Export PDF</button>
+      </div>
+    </header>
+
+    <!-- Secondary Scrollable Utility Bar -->
+    <div class="utility-bar" role="toolbar" aria-label="Worksheet tools">
+      <div class="utility-bar-inner">
+        <button id="btn-autofill" type="button" class="util-chip util-chip-tint">
+          <svg class="icon-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M12 3l1.9 4.6L18.5 9.5l-4.6 1.9L12 16l-1.9-4.6L5.5 9.5l4.6-1.9L12 3z"></path>
+            <path d="M19 16l.8 2.2L22 19l-2.2.8L19 22l-.8-2.2L16 19l2.2-.8L19 16z"></path>
+          </svg>
+          <span>Auto-Fill DOB</span>
+        </button>
+
+        <label class="util-chip util-select-chip" title="Used for Lucky/Kua number when auto-filling from DOB">
+          <span class="util-label">Kua:</span>
+          <select id="gender-select" aria-label="Lucky or Kua gender selector">
+            <option value="none">Manual</option>
+            <option value="M">Male</option>
+            <option value="F">Female</option>
+          </select>
+        </label>
+
+        <label class="util-chip util-check-chip" title="Include Life Path, Destiny, and Lucky numbers inside the Blank Lo Shu Grid">
+          <input type="checkbox" id="include-derived" checked />
+          <span>Add LP/D/K to grid</span>
+        </label>
+
+        <div class="util-chip util-sums-chip" id="name-sums" aria-live="polite">
+          <span id="sum-current">Current: —</span>
+          <span class="sep">|</span>
+          <span id="sum-corrected">Corrected: —</span>
+        </div>
+
+        <button id="btn-clear" type="button" class="util-chip util-btn-chip">Clear</button>
+        <button id="btn-calibrate" type="button" class="util-chip util-btn-chip" hidden>Calibration</button>
+      </div>
     </div>
 
-    <div class="toolbar-group">
-      <button id="btn-calibrate" type="button">Calibration</button>
-      <button id="btn-clear" type="button">Clear</button>
-      <button id="btn-export" type="button" class="primary">Export Exact PDF</button>
-    </div>
-  </header>
+    <div id="status-banner" class="status-banner" hidden></div>
 
-  <div id="status-banner" class="status-banner" hidden></div>
+    <main class="stage">
+      <div id="sheet" class="sheet">
+        <img id="template-img" src="./assets/template.jpg" alt="Numerology Guidance Client Worksheet Template" />
+        <div id="overlay-layer"></div>
+      </div>
+    </main>
+  </div>
 
-  <main class="stage">
-    <div id="sheet" class="sheet">
-      <img id="template-img" src="./assets/template.jpg" alt="Numerology Guidance Client Worksheet Template" />
-      <div id="overlay-layer"></div>
+  <!-- Per-Card Quick Actions Sheet Modal (Home) -->
+  <div id="card-action-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="card-action-title" hidden>
+    <div class="action-sheet">
+      <div class="action-sheet-header">
+        <div class="action-sheet-heading">
+          <h3 id="card-action-title" class="action-sheet-title">Worksheet</h3>
+          <span id="card-action-subtitle" class="action-sheet-subtitle"></span>
+        </div>
+        <button id="btn-close-action-modal" type="button" class="icon-circle-btn" aria-label="Close actions">
+          <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+            <line x1="18" y1="6" x2="6" y2="18"></line>
+            <line x1="6" y1="6" x2="18" y2="18"></line>
+          </svg>
+        </button>
+      </div>
+      <div class="action-sheet-list">
+        <button id="btn-action-open" type="button" class="action-sheet-item">
+          <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M12 20h9"></path>
+            <path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"></path>
+          </svg>
+          <span>Open</span>
+        </button>
+        <button id="btn-action-duplicate" type="button" class="action-sheet-item">
+          <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect>
+            <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path>
+          </svg>
+          <span>Duplicate</span>
+        </button>
+        <button id="btn-action-delete" type="button" class="action-sheet-item is-danger">
+          <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <polyline points="3 6 5 6 21 6"></polyline>
+            <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"></path>
+            <path d="M10 11v6M14 11v6"></path>
+          </svg>
+          <span>Delete</span>
+        </button>
+      </div>
     </div>
-  </main>
+  </div>
+
+  <!-- Toast for Home View feedback -->
+  <div id="home-toast" class="home-toast" role="status" aria-live="polite" hidden></div>
 </body>
 </html>

@@ -1,11 +1,13 @@
 (() => {
   'use strict';
 
-  const DRAFT_KEY = 'numerology_worksheet_draft_v1';
+  const DOCS_KEY = 'numerology_docs_v1';
+  const LEGACY_DRAFT_KEY = 'numerology_worksheet_draft_v1';
   const INK_RGB = [20 / 255, 77 / 255, 35 / 255]; // #144d23
   const TEMPLATE_PATH = './assets/template.jpg';
   const CUSTOM_FONT_PATH = null; // e.g. './fonts/NotoSerif-Bold.ttf' (must be TTF/OTF)
   const MAX_DATA_URL_BYTES = 2 * 1024 * 1024; // ~2 MB cap for data: download links
+  const SAVE_DEBOUNCE_MS = 220;
 
   // Detect iPadOS (including desktop-mode UA), iOS, and Safari
   const isAppleMobile =
@@ -96,6 +98,53 @@
     I:9, R:9,
   };
 
+  const SHORT_MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+  // --- DOM References: Home View ---
+  const homeView = document.getElementById('home-view');
+  const editorView = document.getElementById('editor-view');
+  const importFileInput = document.getElementById('import-file-input');
+  const btnNewWorksheet = document.getElementById('btn-new-worksheet');
+  const btnImportDraft = document.getElementById('btn-import-draft');
+  const btnToggleView = document.getElementById('btn-toggle-view');
+  const iconViewGrid = document.getElementById('icon-view-grid');
+  const iconViewList = document.getElementById('icon-view-list');
+  const btnSort = document.getElementById('btn-sort');
+  const btnSortLabel = document.getElementById('btn-sort-label');
+  const btnToggleSearch = document.getElementById('btn-toggle-search');
+  const searchBarWrap = document.getElementById('search-bar-wrap');
+  const searchInput = document.getElementById('search-input');
+  const btnSearchClear = document.getElementById('btn-search-clear');
+  const recentsCountEl = document.getElementById('recents-count');
+  const recentsGrid = document.getElementById('recents-grid');
+  const recentsEmpty = document.getElementById('recents-empty');
+  const emptyTitle = document.getElementById('empty-title');
+  const emptyBody = document.getElementById('empty-body');
+  const btnEmptyAction = document.getElementById('btn-empty-action');
+  const btnUseTemplate = document.getElementById('btn-use-template');
+  const settingsStorageInfo = document.getElementById('settings-storage-info');
+  const btnExportBackup = document.getElementById('btn-export-backup');
+  const btnSettingsImport = document.getElementById('btn-settings-import');
+  const btnClearAllDocs = document.getElementById('btn-clear-all-docs');
+  const navTabs = Array.from(document.querySelectorAll('.nav-tab'));
+  const tabPanels = {
+    recents: document.getElementById('tab-recents'),
+    templates: document.getElementById('tab-templates'),
+    settings: document.getElementById('tab-settings'),
+  };
+  const cardActionModal = document.getElementById('card-action-modal');
+  const cardActionTitle = document.getElementById('card-action-title');
+  const cardActionSubtitle = document.getElementById('card-action-subtitle');
+  const btnCloseActionModal = document.getElementById('btn-close-action-modal');
+  const btnActionOpen = document.getElementById('btn-action-open');
+  const btnActionDuplicate = document.getElementById('btn-action-duplicate');
+  const btnActionDelete = document.getElementById('btn-action-delete');
+  const homeToast = document.getElementById('home-toast');
+
+  // --- DOM References: Editor View ---
+  const btnBackRecents = document.getElementById('btn-back-recents');
+  const editorDocTitle = document.getElementById('editor-doc-title');
+  const saveStatusEl = document.getElementById('save-status');
   const sheet = document.getElementById('sheet');
   const templateImg = document.getElementById('template-img');
   const overlayLayer = document.getElementById('overlay-layer');
@@ -109,10 +158,25 @@
   const sumCurrentEl = document.getElementById('sum-current');
   const sumCorrectedEl = document.getElementById('sum-corrected');
 
+  // --- State ---
+  let docs = [];
+  let activeDocId = null;
+  let actionTargetDocId = null;
+  let viewMode = 'grid'; // 'grid' | 'list'
+  let sortMode = 'newest'; // 'newest' | 'name'
+  let searchQuery = '';
   let aspectRatio = 1600 / 873;
   let statusTimer = null;
+  let toastTimer = null;
+  let saveTimer = null;
+  let hasUnsavedChanges = false;
+  let inputsBuilt = false;
   let isExporting = false;
   let templateBytesCache = null;
+
+  // Show Calibration button only when ?calibrate=1 is present in URL
+  const calibrateEnabled = new URLSearchParams(window.location.search).get('calibrate') === '1';
+  if (btnCalibrate) btnCalibrate.hidden = !calibrateEnabled;
 
   // Retain recent blob URLs instead of revoking on pagehide / immediately
   const activeBlobUrls = [];
@@ -133,6 +197,14 @@
       binary += String.fromCharCode.apply(null, uint8.subarray(i, i + chunkSize));
     }
     return btoa(binary);
+  }
+
+  function showToast(message, isError = false, duration = 2600) {
+    homeToast.textContent = message;
+    homeToast.classList.toggle('is-error', isError);
+    homeToast.hidden = false;
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => { homeToast.hidden = true; }, duration);
   }
 
   function showStatus(message, isError = false, autoHideMs = null) {
@@ -184,6 +256,564 @@
     const res = await withTimeout(fetch(url, { cache: 'no-cache' }), ms, label);
     if (!res.ok) throw new Error(`${label} failed (HTTP ${res.status}).`);
     return await withTimeout(res.arrayBuffer(), ms, label);
+  }
+
+  // --- Document Helpers & Persistence ---
+  function generateId() {
+    if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+      return crypto.randomUUID();
+    }
+    return `doc_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 9)}`;
+  }
+
+  function emptyFieldsMap() {
+    const out = {};
+    for (const f of FIELDS) out[f.id] = '';
+    return out;
+  }
+
+  function normalizeFields(rawFields) {
+    const out = emptyFieldsMap();
+    if (rawFields && typeof rawFields === 'object') {
+      for (const f of FIELDS) {
+        if (typeof rawFields[f.id] === 'string') {
+          out[f.id] = rawFields[f.id];
+        } else if (rawFields[f.id] !== undefined && rawFields[f.id] !== null) {
+          out[f.id] = String(rawFields[f.id]);
+        }
+      }
+    }
+    return out;
+  }
+
+  function normalizeDoc(raw, forceNewId = false) {
+    const fields = normalizeFields(raw && raw.fields ? raw.fields : {});
+    const clientName = (fields.client_name || '').trim();
+    const rawTitle = raw && typeof raw.title === 'string' ? raw.title.trim() : '';
+    const updatedRaw = raw && raw.updatedAt;
+    let updatedAt = Date.now();
+    if (typeof updatedRaw === 'number' && Number.isFinite(updatedRaw)) {
+      updatedAt = updatedRaw;
+    } else if (typeof updatedRaw === 'string') {
+      const parsed = Date.parse(updatedRaw);
+      if (Number.isFinite(parsed)) updatedAt = parsed;
+    }
+    const gender = raw && (raw.gender === 'M' || raw.gender === 'F' || raw.gender === 'none')
+      ? raw.gender
+      : 'none';
+    const includeDerived = raw && typeof raw.includeDerived === 'boolean'
+      ? raw.includeDerived
+      : true;
+
+    return {
+      id: (!forceNewId && raw && typeof raw.id === 'string' && raw.id.trim()) ? raw.id.trim() : generateId(),
+      title: clientName || rawTitle || '',
+      updatedAt,
+      gender,
+      includeDerived,
+      fields,
+    };
+  }
+
+  function getDocDisplayTitle(doc) {
+    const name = (doc && doc.fields && doc.fields.client_name || '').trim();
+    const title = (doc && doc.title || '').trim();
+    return name || title || 'Untitled Worksheet';
+  }
+
+  function persistDocs() {
+    try {
+      localStorage.setItem(DOCS_KEY, JSON.stringify(docs));
+      return true;
+    } catch (err) {
+      console.error('Failed to save documents:', err);
+      showStatus('Could not save locally (storage may be full). Export a JSON backup.', true, 8000);
+      return false;
+    }
+  }
+
+  function loadDocsWithMigration() {
+    let loaded = [];
+    let docsKeyExists = false;
+
+    try {
+      const rawDocs = localStorage.getItem(DOCS_KEY);
+      if (rawDocs !== null) {
+        docsKeyExists = true;
+        const parsed = JSON.parse(rawDocs);
+        if (Array.isArray(parsed)) {
+          loaded = parsed.filter((item) => item && typeof item === 'object').map((item) => normalizeDoc(item));
+        }
+      }
+    } catch (err) {
+      console.warn('Could not parse saved documents:', err);
+    }
+
+    // Auto-migrate legacy single-draft key on first load when numerology_docs_v1 is empty
+    if (!docsKeyExists && loaded.length === 0) {
+      try {
+        const legacyRaw = localStorage.getItem(LEGACY_DRAFT_KEY);
+        if (legacyRaw) {
+          const legacyPayload = JSON.parse(legacyRaw);
+          if (legacyPayload && typeof legacyPayload === 'object') {
+            const migrated = normalizeDoc({
+              gender: legacyPayload.gender,
+              includeDerived: legacyPayload.includeDerived,
+              fields: legacyPayload.fields || {},
+              updatedAt: Date.now(),
+            }, true);
+            loaded = [migrated];
+            docs = loaded;
+            persistDocs();
+            showToast('Migrated your previous saved draft');
+            return loaded;
+          }
+        }
+      } catch (err) {
+        console.warn('Legacy draft migration failed:', err);
+      }
+    }
+
+    docs = loaded;
+    return docs;
+  }
+
+  function getActiveDoc() {
+    return docs.find((d) => d.id === activeDocId) || null;
+  }
+
+  function createBlankDoc() {
+    const doc = normalizeDoc({
+      title: '',
+      updatedAt: Date.now(),
+      gender: 'none',
+      includeDerived: true,
+      fields: emptyFieldsMap(),
+    }, true);
+    docs.unshift(doc);
+    persistDocs();
+    return doc;
+  }
+
+  function duplicateDoc(id) {
+    const src = docs.find((d) => d.id === id);
+    if (!src) return null;
+    const copiedFields = { ...src.fields };
+    const baseName = getDocDisplayTitle(src);
+    const newName = copiedFields.client_name ? `${copiedFields.client_name.trim()} Copy` : '';
+    if (copiedFields.client_name) copiedFields.client_name = newName;
+    const copy = normalizeDoc({
+      title: newName || `${baseName} Copy`,
+      updatedAt: Date.now(),
+      gender: src.gender,
+      includeDerived: src.includeDerived,
+      fields: copiedFields,
+    }, true);
+    docs.unshift(copy);
+    persistDocs();
+    return copy;
+  }
+
+  function deleteDoc(id) {
+    const idx = docs.findIndex((d) => d.id === id);
+    if (idx === -1) return false;
+    docs.splice(idx, 1);
+    if (activeDocId === id) activeDocId = null;
+    persistDocs();
+    return true;
+  }
+
+  function formatRelativeDate(timestamp) {
+    const date = new Date(timestamp);
+    if (Number.isNaN(date.getTime())) return '—';
+    const now = new Date();
+    const startToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+    const startTarget = new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime();
+    const diffDays = Math.round((startToday - startTarget) / 86400000);
+
+    if (diffDays === 0) return 'Today';
+    if (diffDays === 1) return 'Yesterday';
+    const day = date.getDate();
+    const month = SHORT_MONTHS[date.getMonth()];
+    if (date.getFullYear() === now.getFullYear()) {
+      return `${day} ${month}`;
+    }
+    return `${day} ${month} ${date.getFullYear()}`;
+  }
+
+  // --- Save Status & Auto-Save ---
+  function setSaveStatus(text, isSaving = false) {
+    if (!saveStatusEl) return;
+    saveStatusEl.textContent = text;
+    saveStatusEl.classList.toggle('is-saving', isSaving);
+  }
+
+  function syncEditorHeaderTitle() {
+    const name = (getEl('client_name')?.value || '').trim();
+    if (editorDocTitle) {
+      editorDocTitle.textContent = name || 'Untitled Worksheet';
+    }
+  }
+
+  function flushSave() {
+    clearTimeout(saveTimer);
+    saveTimer = null;
+    const doc = getActiveDoc();
+    if (!doc || !inputsBuilt) return;
+
+    doc.gender = genderSelect.value;
+    doc.includeDerived = includeDerivedChk.checked;
+    const nextFields = {};
+    for (const f of FIELDS) {
+      const el = getEl(f.id);
+      nextFields[f.id] = el ? el.value : '';
+    }
+    doc.fields = nextFields;
+    doc.title = (nextFields.client_name || '').trim();
+    doc.updatedAt = Date.now();
+    hasUnsavedChanges = false;
+    persistDocs();
+    syncEditorHeaderTitle();
+    setSaveStatus('Saved', false);
+  }
+
+  function scheduleSave() {
+    hasUnsavedChanges = true;
+    syncEditorHeaderTitle();
+    setSaveStatus('Saving…', true);
+    clearTimeout(saveTimer);
+    saveTimer = setTimeout(() => {
+      flushSave();
+    }, SAVE_DEBOUNCE_MS);
+  }
+
+  // --- View Switching ---
+  function openHomeView() {
+    if (saveTimer || hasUnsavedChanges) {
+      flushSave();
+    }
+    const panel = document.getElementById('export-ready-panel');
+    if (panel) panel.hidden = true;
+    statusBanner.hidden = true;
+    sheet.classList.remove('calibrating');
+    if (btnCalibrate) btnCalibrate.classList.remove('active');
+
+    editorView.hidden = true;
+    homeView.hidden = false;
+    renderRecents();
+    updateSettingsSummary();
+    window.scrollTo({ top: 0, behavior: 'auto' });
+  }
+
+  function openEditorForDoc(id) {
+    const doc = docs.find((d) => d.id === id);
+    if (!doc) return;
+    activeDocId = doc.id;
+    closeActionModal();
+
+    if (!inputsBuilt) buildInputs();
+    loadDocIntoEditor(doc);
+
+    const panel = document.getElementById('export-ready-panel');
+    if (panel) panel.hidden = true;
+    statusBanner.hidden = true;
+
+    homeView.hidden = true;
+    editorView.hidden = false;
+    setSaveStatus('Saved', false);
+    window.scrollTo({ top: 0, behavior: 'auto' });
+  }
+
+  function switchHomeTab(tabName) {
+    for (const tab of navTabs) {
+      const isMatch = tab.dataset.tab === tabName;
+      tab.classList.toggle('is-active', isMatch);
+      tab.setAttribute('aria-selected', String(isMatch));
+    }
+    for (const [key, panel] of Object.entries(tabPanels)) {
+      if (panel) panel.hidden = key !== tabName;
+    }
+    if (tabName === 'settings') updateSettingsSummary();
+    if (tabName === 'recents') renderRecents();
+  }
+
+  // --- Home / Recents Rendering ---
+  function updateSettingsSummary() {
+    if (!settingsStorageInfo) return;
+    const count = docs.length;
+    settingsStorageInfo.textContent = count === 1
+      ? '1 worksheet saved on this device.'
+      : `${count} worksheets saved on this device.`;
+    btnExportBackup.disabled = count === 0;
+    btnClearAllDocs.disabled = count === 0;
+  }
+
+  function getFilteredSortedDocs() {
+    const q = searchQuery.trim().toLowerCase();
+    const list = docs.filter((doc) => {
+      if (!q) return true;
+      const name = ((doc.fields && doc.fields.client_name) || doc.title || '').toLowerCase();
+      const dob = ((doc.fields && doc.fields.dob) || '').toLowerCase();
+      const mobile = ((doc.fields && doc.fields.mobile) || '').toLowerCase();
+      return name.includes(q) || dob.includes(q) || mobile.includes(q);
+    });
+
+    list.sort((a, b) => {
+      if (sortMode === 'name') {
+        const nameA = getDocDisplayTitle(a).toLowerCase();
+        const nameB = getDocDisplayTitle(b).toLowerCase();
+        const aUntitled = nameA === 'untitled worksheet';
+        const bUntitled = nameB === 'untitled worksheet';
+        if (aUntitled !== bUntitled) return aUntitled ? 1 : -1;
+        const cmp = nameA.localeCompare(nameB);
+        if (cmp !== 0) return cmp;
+      }
+      return (b.updatedAt || 0) - (a.updatedAt || 0);
+    });
+
+    return list;
+  }
+
+  function createMoreIconSvg() {
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    svg.setAttribute('viewBox', '0 0 24 24');
+    svg.setAttribute('fill', 'currentColor');
+    svg.setAttribute('class', 'icon-sm');
+    svg.setAttribute('aria-hidden', 'true');
+    [5, 12, 19].forEach((cx) => {
+      const c = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
+      c.setAttribute('cx', String(cx));
+      c.setAttribute('cy', '12');
+      c.setAttribute('r', '1.8');
+      svg.appendChild(c);
+    });
+    return svg;
+  }
+
+  function renderRecents() {
+    const filtered = getFilteredSortedDocs();
+    const total = docs.length;
+    const isFiltering = searchQuery.trim().length > 0;
+
+    recentsGrid.classList.toggle('is-list', viewMode === 'list');
+    recentsCountEl.textContent = isFiltering
+      ? `${filtered.length} of ${total} ${total === 1 ? 'worksheet' : 'worksheets'}`
+      : `${total} ${total === 1 ? 'worksheet' : 'worksheets'}`;
+
+    const sortLabel = sortMode === 'newest' ? 'Newest first' : 'Name A–Z';
+    btnSortLabel.textContent = sortLabel;
+    btnSort.setAttribute('aria-label', `Sort worksheets (${sortLabel})`);
+    btnSort.title = `Sort: ${sortLabel}`;
+
+    recentsGrid.innerHTML = '';
+
+    if (filtered.length === 0) {
+      recentsGrid.hidden = true;
+      recentsEmpty.hidden = false;
+      if (isFiltering && total > 0) {
+        emptyTitle.textContent = 'No matching worksheets';
+        emptyBody.textContent = `No saved worksheets match "${searchQuery.trim()}". Try searching by name, DOB, or mobile number.`;
+        btnEmptyAction.querySelector('span').textContent = 'Clear Search';
+        btnEmptyAction.dataset.mode = 'clear-search';
+      } else {
+        emptyTitle.textContent = 'No worksheets yet';
+        emptyBody.textContent = 'Create a new numerology consultation worksheet or import a saved .json draft to get started.';
+        btnEmptyAction.querySelector('span').textContent = '+ New Worksheet';
+        btnEmptyAction.dataset.mode = 'new';
+      }
+      return;
+    }
+
+    recentsGrid.hidden = false;
+    recentsEmpty.hidden = true;
+
+    const fragment = document.createDocumentFragment();
+    for (const doc of filtered) {
+      const displayTitle = getDocDisplayTitle(doc);
+      const dateStr = formatRelativeDate(doc.updatedAt);
+      const dob = (doc.fields && doc.fields.dob || '').trim();
+      const mobile = (doc.fields && doc.fields.mobile || '').trim();
+      const snippet = [dob, mobile].filter(Boolean).join(' · ');
+
+      const card = document.createElement('article');
+      card.className = 'doc-card';
+
+      const thumbBtn = document.createElement('button');
+      thumbBtn.type = 'button';
+      thumbBtn.className = 'doc-thumb-btn';
+      thumbBtn.setAttribute('aria-label', `Open ${displayTitle}`);
+      thumbBtn.addEventListener('click', () => openEditorForDoc(doc.id));
+
+      const img = document.createElement('img');
+      img.className = 'doc-thumb-img';
+      img.src = TEMPLATE_PATH;
+      img.alt = `${displayTitle} worksheet preview`;
+      img.loading = 'lazy';
+      thumbBtn.appendChild(img);
+
+      const footer = document.createElement('div');
+      footer.className = 'doc-card-footer';
+
+      const row = document.createElement('div');
+      row.className = 'doc-card-row';
+
+      const titleBtn = document.createElement('button');
+      titleBtn.type = 'button';
+      titleBtn.className = 'doc-title-btn';
+      titleBtn.addEventListener('click', () => openEditorForDoc(doc.id));
+
+      const titleEl = document.createElement('span');
+      titleEl.className = 'doc-card-title';
+      titleEl.textContent = displayTitle;
+      titleBtn.appendChild(titleEl);
+
+      const dateEl = document.createElement('span');
+      dateEl.className = 'doc-card-date';
+      dateEl.textContent = dateStr;
+      titleBtn.appendChild(dateEl);
+
+      if (snippet && viewMode === 'list') {
+        const snippetEl = document.createElement('span');
+        snippetEl.className = 'doc-card-snippet';
+        snippetEl.textContent = snippet;
+        titleBtn.appendChild(snippetEl);
+      }
+
+      const moreBtn = document.createElement('button');
+      moreBtn.type = 'button';
+      moreBtn.className = 'doc-more-btn';
+      moreBtn.setAttribute('aria-label', `More actions for ${displayTitle}`);
+      moreBtn.appendChild(createMoreIconSvg());
+      moreBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        openActionModal(doc.id);
+      });
+
+      row.appendChild(titleBtn);
+      row.appendChild(moreBtn);
+      footer.appendChild(row);
+
+      if (viewMode === 'grid') {
+        const tag = document.createElement('span');
+        tag.className = snippet ? 'doc-card-snippet' : 'doc-card-tag';
+        tag.textContent = snippet || 'Saved locally';
+        footer.appendChild(tag);
+      }
+
+      card.appendChild(thumbBtn);
+      card.appendChild(footer);
+      fragment.appendChild(card);
+    }
+
+    recentsGrid.appendChild(fragment);
+  }
+
+  // --- Card Quick Actions Modal ---
+  function openActionModal(docId) {
+    const doc = docs.find((d) => d.id === docId);
+    if (!doc) return;
+    actionTargetDocId = docId;
+    cardActionTitle.textContent = getDocDisplayTitle(doc);
+    cardActionSubtitle.textContent = `Updated ${formatRelativeDate(doc.updatedAt)}`;
+    cardActionModal.hidden = false;
+  }
+
+  function closeActionModal() {
+    actionTargetDocId = null;
+    cardActionModal.hidden = true;
+  }
+
+  // --- JSON Backup Export / Import ---
+  function exportAllBackupJson() {
+    if (docs.length === 0) {
+      showToast('No saved worksheets to back up yet.');
+      return;
+    }
+    const payload = {
+      app: 'numerology-worksheet-generator',
+      version: 1,
+      exportedAt: new Date().toISOString(),
+      docs,
+    };
+    const jsonText = JSON.stringify(payload, null, 2);
+    const bytes = new TextEncoder().encode(jsonText);
+    const today = new Date().toISOString().slice(0, 10);
+    const filename = `numerology_worksheets_backup_${today}.json`;
+
+    let href;
+    if (useWebKitSafeDownload && bytes.byteLength <= MAX_DATA_URL_BYTES) {
+      href = `data:application/octet-stream;base64,${bytesToBase64(bytes)}`;
+    } else {
+      const blob = new Blob([bytes], { type: 'application/json' });
+      href = trackBlobUrl(URL.createObjectURL(blob));
+    }
+
+    const link = document.createElement('a');
+    link.href = href;
+    link.download = filename;
+    link.style.display = 'none';
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    showToast(`Exported backup (${docs.length} ${docs.length === 1 ? 'worksheet' : 'worksheets'})`);
+  }
+
+  function handleImportFile(file) {
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      try {
+        const parsed = JSON.parse(String(reader.result || ''));
+        let incoming = [];
+
+        if (Array.isArray(parsed)) {
+          incoming = parsed;
+        } else if (parsed && Array.isArray(parsed.docs)) {
+          incoming = parsed.docs;
+        } else if (parsed && typeof parsed === 'object' && parsed.fields && typeof parsed.fields === 'object') {
+          incoming = [parsed];
+        } else {
+          throw new Error('Unrecognized JSON format.');
+        }
+
+        const existingIds = new Set(docs.map((d) => d.id));
+        const added = [];
+        for (const item of incoming) {
+          if (!item || typeof item !== 'object') continue;
+          const forceNew = !item.id || existingIds.has(item.id);
+          const doc = normalizeDoc(item, forceNew);
+          existingIds.add(doc.id);
+          added.push(doc);
+        }
+
+        if (added.length === 0) {
+          throw new Error('No worksheets found inside this JSON file.');
+        }
+
+        docs = [...added, ...docs];
+        persistDocs();
+        switchHomeTab('recents');
+        renderRecents();
+        updateSettingsSummary();
+
+        if (added.length === 1) {
+          openEditorForDoc(added[0].id);
+          showStatus(`Imported "${getDocDisplayTitle(added[0])}".`);
+        } else {
+          showToast(`Imported ${added.length} worksheets.`);
+        }
+      } catch (err) {
+        console.error('Import failed:', err);
+        showToast(`Import failed: ${err && err.message ? err.message : 'Invalid JSON file.'}`, true, 4000);
+      } finally {
+        importFileInput.value = '';
+      }
+    };
+    reader.onerror = () => {
+      showToast('Could not read the selected file.', true, 4000);
+      importFileInput.value = '';
+    };
+    reader.readAsText(file);
   }
 
   // --- Image & Font Byte Checks ---
@@ -257,6 +887,16 @@
   }
 
   // --- Form Builder ---
+  function updateMultilinePitch() {
+    for (const f of FIELDS) {
+      if (f.type !== 'multiline') continue;
+      const el = getEl(f.id);
+      if (!el) continue;
+      const linePitchCqw = f.lineStepPct * aspectRatio * 100;
+      el.style.lineHeight = `${linePitchCqw}cqw`;
+    }
+  }
+
   function buildInputs() {
     overlayLayer.innerHTML = '';
 
@@ -292,17 +932,31 @@
       el.addEventListener('input', () => {
         if (f.type === 'cell') adjustCellFont(el, f);
         if (f.id === 'current_name' || f.id === 'corrected_name') updateNameSums();
-        saveDraft();
+        scheduleSave();
       });
 
       overlayLayer.appendChild(el);
     }
 
-    loadDraft();
-    updateNameSums();
+    inputsBuilt = true;
+    const active = getActiveDoc();
+    if (active) loadDocIntoEditor(active);
+  }
+
+  function loadDocIntoEditor(doc) {
+    genderSelect.value = doc.gender || 'none';
+    includeDerivedChk.checked = typeof doc.includeDerived === 'boolean' ? doc.includeDerived : true;
+    const fields = doc.fields || {};
     for (const f of FIELDS) {
-      if (f.type === 'cell') adjustCellFont(getEl(f.id), f);
+      const el = getEl(f.id);
+      if (el) {
+        el.value = typeof fields[f.id] === 'string' ? fields[f.id] : '';
+        if (f.type === 'cell') adjustCellFont(el, f);
+      }
     }
+    syncEditorHeaderTitle();
+    updateNameSums();
+    hasUnsavedChanges = false;
   }
 
   function adjustCellFont(el, f) {
@@ -310,39 +964,6 @@
     const len = el.value.trim().length;
     const scale = len <= 2 ? 1 : len === 3 ? 0.80 : len === 4 ? 0.64 : len === 5 ? 0.52 : 0.43;
     el.style.fontSize = `${f.fontSizePct * scale * 100}cqw`;
-  }
-
-  // --- Draft Persistence ---
-  function saveDraft() {
-    const payload = {
-      gender: genderSelect.value,
-      includeDerived: includeDerivedChk.checked,
-      fields: {},
-    };
-    for (const f of FIELDS) {
-      const el = getEl(f.id);
-      if (el) payload.fields[f.id] = el.value;
-    }
-    try {
-      localStorage.setItem(DRAFT_KEY, JSON.stringify(payload));
-    } catch (_) {}
-  }
-
-  function loadDraft() {
-    try {
-      const raw = localStorage.getItem(DRAFT_KEY);
-      if (!raw) return;
-      const payload = JSON.parse(raw);
-      if (payload.gender) genderSelect.value = payload.gender;
-      if (typeof payload.includeDerived === 'boolean') includeDerivedChk.checked = payload.includeDerived;
-      const fields = payload.fields || {};
-      for (const f of FIELDS) {
-        const el = getEl(f.id);
-        if (el && typeof fields[f.id] === 'string') {
-          el.value = fields[f.id];
-        }
-      }
-    } catch (_) {}
   }
 
   // --- Numerology Helpers ---
@@ -427,7 +1048,7 @@
       }
     }
 
-    saveDraft();
+    flushSave();
     showStatus(`Filled grid & key numbers for ${dayStr}/${monthStr}/${yearStr} (Personal Year ${activeYear}).`);
   }
 
@@ -521,22 +1142,6 @@
     return lines;
   }
 
-  // --- Shared Button Style ---
-  const BTN_STYLE = [
-    'display:inline-flex',
-    'align-items:center',
-    'justify-content:center',
-    'padding:8px 14px',
-    'border-radius:6px',
-    'font-size:13px',
-    'font-weight:600',
-    'text-decoration:none',
-    'cursor:pointer',
-    'border:1px solid #3c704b',
-    'background:#1f3826',
-    'color:#eefaf1',
-  ].join(';');
-
   async function sharePdfFile(pdfFile, filename) {
     try {
       await navigator.share({ files: [pdfFile], title: filename });
@@ -553,53 +1158,25 @@
     if (!previewModal) {
       const overlay = document.createElement('div');
       overlay.id = 'pdf-preview-modal';
-      overlay.style.cssText = [
-        'position:fixed',
-        'inset:0',
-        'z-index:100',
-        'background:rgba(0,0,0,0.82)',
-        'display:flex',
-        'align-items:center',
-        'justify-content:center',
-        'padding:14px',
-      ].join(';');
+      overlay.className = 'pdf-preview-overlay';
 
       const box = document.createElement('div');
-      box.style.cssText = [
-        'width:min(100%, 760px)',
-        'height:min(90vh, 920px)',
-        'background:#121b15',
-        'border:1px solid #2e8549',
-        'border-radius:10px',
-        'display:flex',
-        'flex-direction:column',
-        'overflow:hidden',
-      ].join(';');
+      box.className = 'pdf-preview-box';
 
       const header = document.createElement('div');
-      header.style.cssText = [
-        'display:flex',
-        'flex-wrap:wrap',
-        'align-items:center',
-        'justify-content:space-between',
-        'gap:8px',
-        'padding:10px 12px',
-        'border-bottom:1px solid #283b2e',
-        'font-size:13px',
-        'color:#e6f6ea',
-      ].join(';');
+      header.className = 'pdf-preview-header';
 
       const titleEl = document.createElement('div');
-      titleEl.style.cssText = 'font-weight:600;word-break:break-all;';
+      titleEl.className = 'pdf-preview-title';
       header.appendChild(titleEl);
 
       const actions = document.createElement('div');
-      actions.style.cssText = 'display:flex;gap:8px;align-items:center;';
+      actions.className = 'pdf-preview-actions';
       header.appendChild(actions);
 
       const frame = document.createElement('iframe');
       frame.title = 'PDF Preview';
-      frame.style.cssText = 'flex:1;width:100%;border:0;background:#fff;';
+      frame.className = 'pdf-preview-frame';
 
       box.appendChild(header);
       box.appendChild(frame);
@@ -628,16 +1205,16 @@
     if (canShareFiles) {
       const shareBtn = document.createElement('button');
       shareBtn.type = 'button';
+      shareBtn.className = 'export-action-btn is-primary';
       shareBtn.textContent = 'Share / Save';
-      shareBtn.style.cssText = BTN_STYLE + ';background:#1c6b34;border-color:#2e9a4f;padding:6px 12px;';
       shareBtn.addEventListener('click', () => sharePdfFile(pdfFile, filename));
       previewModal.actions.appendChild(shareBtn);
     }
 
     const closeBtn = document.createElement('button');
     closeBtn.type = 'button';
+    closeBtn.className = 'export-action-btn is-ghost';
     closeBtn.textContent = 'Close';
-    closeBtn.style.cssText = BTN_STYLE + ';background:transparent;border-color:#44594a;padding:6px 12px;';
     closeBtn.addEventListener('click', previewModal.close);
     previewModal.actions.appendChild(closeBtn);
 
@@ -652,22 +1229,8 @@
 
     panel = document.createElement('div');
     panel.id = 'export-ready-panel';
+    panel.className = 'export-ready-panel';
     panel.hidden = true;
-    panel.style.cssText = [
-      'max-width:680px',
-      'margin:10px auto 0',
-      'padding:12px 14px',
-      'border-radius:8px',
-      'background:#15251a',
-      'border:1px solid #2e8549',
-      'color:#e6f6ea',
-      'font-size:13px',
-      'text-align:center',
-      'display:flex',
-      'flex-direction:column',
-      'gap:8px',
-    ].join(';');
-
     statusBanner.insertAdjacentElement('afterend', panel);
     return panel;
   }
@@ -678,21 +1241,19 @@
     panel.hidden = false;
 
     const title = document.createElement('div');
-    title.style.fontWeight = '600';
+    title.className = 'export-ready-title';
     title.textContent = `PDF Ready: ${filename} (${Math.round(pdfBlob.size / 1024)} KB)`;
     panel.appendChild(title);
 
     const row = document.createElement('div');
-    row.style.cssText = 'display:flex;flex-wrap:wrap;gap:8px;justify-content:center;';
+    row.className = 'export-ready-actions';
 
     // On iPadOS/iOS, Share / Save to Files uses the raw File object directly (most reliable)
     if (canShareFiles) {
       const shareBtn = document.createElement('button');
       shareBtn.type = 'button';
       shareBtn.textContent = 'Share / Save to Files';
-      shareBtn.style.cssText = isAppleMobile
-        ? BTN_STYLE + ';background:#1c6b34;border-color:#2e9a4f;'
-        : BTN_STYLE;
+      shareBtn.className = isAppleMobile ? 'export-action-btn is-primary' : 'export-action-btn';
       shareBtn.addEventListener('click', () => sharePdfFile(pdfFile, filename));
       row.appendChild(shareBtn);
     }
@@ -702,30 +1263,28 @@
     dlLink.href = downloadHref;
     dlLink.download = filename;
     dlLink.textContent = 'Download PDF';
-    dlLink.style.cssText = (!isAppleMobile || !canShareFiles)
-      ? BTN_STYLE + ';background:#1c6b34;border-color:#2e9a4f;'
-      : BTN_STYLE;
+    dlLink.className = (!isAppleMobile || !canShareFiles) ? 'export-action-btn is-primary' : 'export-action-btn';
     row.appendChild(dlLink);
 
     // Same-tab modal preview stays inside the originating WebKit process
     const previewBtn = document.createElement('button');
     previewBtn.type = 'button';
     previewBtn.textContent = 'Preview Here';
-    previewBtn.style.cssText = BTN_STYLE;
+    previewBtn.className = 'export-action-btn';
     previewBtn.addEventListener('click', () => openPreviewModal(pdfBlobUrl, filename, pdfFile, canShareFiles));
     row.appendChild(previewBtn);
 
     const closeBtn = document.createElement('button');
     closeBtn.type = 'button';
     closeBtn.textContent = 'Close';
-    closeBtn.style.cssText = BTN_STYLE + ';background:transparent;border-color:#3b4d40;color:#b8cabd;';
+    closeBtn.className = 'export-action-btn is-ghost';
     closeBtn.addEventListener('click', () => { panel.hidden = true; });
     row.appendChild(closeBtn);
 
     panel.appendChild(row);
 
     const note = document.createElement('div');
-    note.style.cssText = 'font-size:11px;color:#b6cbb9;line-height:1.4;';
+    note.className = 'export-ready-note';
     note.textContent = isAppleMobile
       ? 'On iPad/Safari: tap "Share / Save to Files" (best) or "Download PDF". "Preview Here" stays in this tab to avoid Safari blob errors.'
       : 'Use "Download PDF" to save the file or "Preview Here" to inspect it before sharing.';
@@ -760,6 +1319,8 @@
   async function exportExactPdf() {
     if (isExporting) return;
 
+    flushSave();
+
     if (typeof window.PDFLib === 'undefined') {
       showStatus('pdf-lib did not load. Check your internet connection and reload the page.', true, 0);
       return;
@@ -777,7 +1338,7 @@
     };
 
     try {
-      await setProgress('Exporting (1/4): Loading template...');
+      await setProgress('Exporting (1/4)…');
       const imgBytes = await loadTemplateBytes();
 
       const pdfDoc = await PDFDocument.create();
@@ -790,12 +1351,12 @@
       const page = pdfDoc.addPage([pageW, pageH]);
       page.drawImage(bgImage, { x: 0, y: 0, width: pageW, height: pageH });
 
-      await setProgress('Exporting (2/4): Loading font...');
+      await setProgress('Exporting (2/4)…');
       const { font, usingCustomFont, fellBack } = await loadPdfFont(pdfDoc, StandardFonts);
       const ink = rgb(INK_RGB[0], INK_RGB[1], INK_RGB[2]);
       let hadUnsupported = false;
 
-      await setProgress('Exporting (3/4): Drawing details...');
+      await setProgress('Exporting (3/4)…');
       for (const f of FIELDS) {
         const el = getEl(f.id);
         let raw = el ? el.value : '';
@@ -852,7 +1413,7 @@
         }
       }
 
-      await setProgress('Exporting (4/4): Saving PDF...');
+      await setProgress('Exporting (4/4)…');
       const rawBytes = await withTimeout(pdfDoc.save(), 12000, 'Saving PDF');
       const pdfBytes = rawBytes instanceof Uint8Array ? rawBytes : new Uint8Array(rawBytes);
 
@@ -925,10 +1486,143 @@
     }
   }
 
-  // --- Event Wiring ---
+  // --- Event Wiring: Home View ---
+  btnNewWorksheet.addEventListener('click', () => {
+    const doc = createBlankDoc();
+    openEditorForDoc(doc.id);
+  });
+
+  btnUseTemplate.addEventListener('click', () => {
+    const doc = createBlankDoc();
+    openEditorForDoc(doc.id);
+  });
+
+  btnImportDraft.addEventListener('click', () => importFileInput.click());
+  btnSettingsImport.addEventListener('click', () => importFileInput.click());
+  importFileInput.addEventListener('change', (e) => {
+    const file = e.target.files && e.target.files[0];
+    if (file) handleImportFile(file);
+  });
+
+  btnToggleView.addEventListener('click', () => {
+    viewMode = viewMode === 'grid' ? 'list' : 'grid';
+    const isList = viewMode === 'list';
+    iconViewGrid.hidden = isList;
+    iconViewList.hidden = !isList;
+    btnToggleView.setAttribute('aria-label', isList ? 'Switch to grid view' : 'Switch to list view');
+    renderRecents();
+  });
+
+  function toggleSortMode() {
+    sortMode = sortMode === 'newest' ? 'name' : 'newest';
+    renderRecents();
+    showToast(sortMode === 'newest' ? 'Sorted by newest first' : 'Sorted by name (A–Z)', false, 1800);
+  }
+  btnSort.addEventListener('click', toggleSortMode);
+  btnSortLabel.addEventListener('click', toggleSortMode);
+
+  btnToggleSearch.addEventListener('click', () => {
+    const opening = searchBarWrap.hidden;
+    searchBarWrap.hidden = !opening;
+    btnToggleSearch.classList.toggle('is-active', opening);
+    btnToggleSearch.setAttribute('aria-expanded', String(opening));
+    if (opening) {
+      searchInput.focus();
+    } else if (searchQuery) {
+      searchQuery = '';
+      searchInput.value = '';
+      btnSearchClear.hidden = true;
+      renderRecents();
+    }
+  });
+
+  searchInput.addEventListener('input', () => {
+    searchQuery = searchInput.value;
+    btnSearchClear.hidden = searchQuery.length === 0;
+    renderRecents();
+  });
+
+  btnSearchClear.addEventListener('click', () => {
+    searchQuery = '';
+    searchInput.value = '';
+    btnSearchClear.hidden = true;
+    searchInput.focus();
+    renderRecents();
+  });
+
+  btnEmptyAction.addEventListener('click', () => {
+    if (btnEmptyAction.dataset.mode === 'clear-search') {
+      searchQuery = '';
+      searchInput.value = '';
+      btnSearchClear.hidden = true;
+      renderRecents();
+    } else {
+      const doc = createBlankDoc();
+      openEditorForDoc(doc.id);
+    }
+  });
+
+  navTabs.forEach((tab) => {
+    tab.addEventListener('click', () => switchHomeTab(tab.dataset.tab));
+  });
+
+  btnExportBackup.addEventListener('click', exportAllBackupJson);
+
+  btnClearAllDocs.addEventListener('click', () => {
+    if (docs.length === 0) return;
+    if (!confirm(`Delete all ${docs.length} saved ${docs.length === 1 ? 'worksheet' : 'worksheets'} from this device? This cannot be undone.`)) {
+      return;
+    }
+    docs = [];
+    activeDocId = null;
+    persistDocs();
+    renderRecents();
+    updateSettingsSummary();
+    showToast('Cleared all saved worksheets.');
+  });
+
+  // Action Sheet Modal events
+  btnCloseActionModal.addEventListener('click', closeActionModal);
+  cardActionModal.addEventListener('click', (e) => {
+    if (e.target === cardActionModal) closeActionModal();
+  });
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && !cardActionModal.hidden) closeActionModal();
+  });
+
+  btnActionOpen.addEventListener('click', () => {
+    if (actionTargetDocId) openEditorForDoc(actionTargetDocId);
+  });
+
+  btnActionDuplicate.addEventListener('click', () => {
+    if (!actionTargetDocId) return;
+    const copy = duplicateDoc(actionTargetDocId);
+    closeActionModal();
+    if (copy) {
+      renderRecents();
+      updateSettingsSummary();
+      showToast(`Duplicated "${getDocDisplayTitle(copy)}"`);
+    }
+  });
+
+  btnActionDelete.addEventListener('click', () => {
+    if (!actionTargetDocId) return;
+    const target = docs.find((d) => d.id === actionTargetDocId);
+    const label = target ? getDocDisplayTitle(target) : 'this worksheet';
+    closeActionModal();
+    if (!confirm(`Delete "${label}"? This cannot be undone.`)) return;
+    if (target && deleteDoc(target.id)) {
+      renderRecents();
+      updateSettingsSummary();
+      showToast(`Deleted "${label}"`);
+    }
+  });
+
+  // --- Event Wiring: Editor View ---
+  btnBackRecents.addEventListener('click', openHomeView);
   btnAutofill.addEventListener('click', autoFillFromDob);
-  genderSelect.addEventListener('change', saveDraft);
-  includeDerivedChk.addEventListener('change', saveDraft);
+  genderSelect.addEventListener('change', flushSave);
+  includeDerivedChk.addEventListener('change', flushSave);
 
   btnCalibrate.addEventListener('click', () => {
     const active = sheet.classList.toggle('calibrating');
@@ -945,8 +1639,7 @@
   });
 
   btnClear.addEventListener('click', () => {
-    if (!confirm('Clear all filled details on the worksheet?')) return;
-    localStorage.removeItem(DRAFT_KEY);
+    if (!confirm('Clear all filled details on this worksheet?')) return;
     for (const f of FIELDS) {
       const el = getEl(f.id);
       if (el) {
@@ -955,6 +1648,7 @@
       }
     }
     updateNameSums();
+    flushSave();
     const panel = document.getElementById('export-ready-panel');
     if (panel) panel.hidden = true;
     showStatus('Worksheet cleared.');
@@ -962,19 +1656,40 @@
 
   btnExport.addEventListener('click', exportExactPdf);
 
-  function init() {
+  // Flush unsaved edits when backgrounding or leaving the page (never revoke blob URLs on pagehide)
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden' && (saveTimer || hasUnsavedChanges)) {
+      flushSave();
+    }
+  });
+  window.addEventListener('pagehide', () => {
+    if (saveTimer || hasUnsavedChanges) {
+      flushSave();
+    }
+  });
+
+  // --- Init ---
+  function onTemplateLoaded() {
     if (templateImg.naturalWidth && templateImg.naturalHeight) {
       aspectRatio = templateImg.naturalHeight / templateImg.naturalWidth;
+      if (inputsBuilt) updateMultilinePitch();
     }
-    buildInputs();
   }
 
-  if (templateImg.complete && templateImg.naturalWidth) {
-    init();
-  } else {
-    templateImg.addEventListener('load', init, { once: true });
+  function init() {
+    loadDocsWithMigration();
+    onTemplateLoaded();
+    buildInputs();
+    renderRecents();
+    updateSettingsSummary();
+  }
+
+  if (!templateImg.complete) {
+    templateImg.addEventListener('load', onTemplateLoaded, { once: true });
     templateImg.addEventListener('error', () => {
       showStatus(`Missing template image at ${TEMPLATE_PATH}. Save your worksheet image as assets/template.jpg.`, true, 0);
     }, { once: true });
   }
+
+  init();
 })();
