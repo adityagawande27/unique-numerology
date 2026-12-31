@@ -18,6 +18,7 @@ on:
       - main
     paths:
       - 'capacitor-app/**'
+      - '!capacitor-app/www/**'
       - '.github/workflows/build-android-apk.yml'
 
 permissions:

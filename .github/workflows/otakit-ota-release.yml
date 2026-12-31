@@ -1,0 +1,68 @@
+name: OtaKit OTA Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      channel:
+        description: 'Optional channel name (leave blank for base/default channel)'
+        required: false
+        default: ''
+        type: string
+      notes:
+        description: 'Optional plain-text release notes (up to 2,000 characters)'
+        required: false
+        default: ''
+        type: string
+  push:
+    branches:
+      - main
+    paths:
+      - 'capacitor-app/www/**'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: otakit-ota-release
+  cancel-in-progress: false
+
+jobs:
+  ota-release:
+    name: Upload & Release OTA Bundle
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Verify OTAKIT_TOKEN secret
+        env:
+          OTAKIT_TOKEN: ${{ secrets.OTAKIT_TOKEN }}
+        run: |
+          if [ -z "$OTAKIT_TOKEN" ]; then
+            echo "::error::Missing OTAKIT_TOKEN repository secret. Add it under Settings -> Secrets and variables -> Actions."
+            exit 1
+          fi
+
+      - name: Upload and release bundle via OtaKit
+        working-directory: capacitor-app
+        env:
+          OTAKIT_TOKEN: ${{ secrets.OTAKIT_TOKEN }}
+          CHANNEL: ${{ inputs.channel }}
+          NOTES: ${{ inputs.notes }}
+        run: |
+          set -- upload
+          if [ -n "$CHANNEL" ]; then
+            set -- "$@" --release "$CHANNEL"
+          else
+            set -- "$@" --release
+          fi
+          if [ -n "$NOTES" ]; then
+            set -- "$@" --notes "$NOTES"
+          fi
+          npx --yes @otakit/cli "$@"
