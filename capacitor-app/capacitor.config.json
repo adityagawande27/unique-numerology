@@ -1,0 +1,14 @@
+{
+  "appId": "com.uniquenumerology.worksheet",
+  "appName": "Numerology Worksheet",
+  "webDir": "www",
+  "backgroundColor": "#FAF7EC",
+  "ios": {
+    "contentInset": "automatic",
+    "preferredContentMode": "recommended"
+  },
+  "android": {
+    "allowMixedContent": false,
+    "captureInput": true
+  }
+}
