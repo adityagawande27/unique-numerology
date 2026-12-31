@@ -1729,12 +1729,28 @@
     }
   }
 
+  async function notifyOtaKitReady() {
+    try {
+      const cap = window.Capacitor;
+      if (!cap || typeof cap.isNativePlatform !== 'function' || !cap.isNativePlatform()) {
+        return;
+      }
+      const otaKit = cap.Plugins && cap.Plugins.OtaKit;
+      if (otaKit && typeof otaKit.notifyAppReady === 'function') {
+        await otaKit.notifyAppReady();
+      }
+    } catch (err) {
+      console.warn('OtaKit notifyAppReady failed:', err);
+    }
+  }
+
   function init() {
     loadDocsWithMigration();
     onTemplateLoaded();
     buildInputs();
     renderRecents();
     updateSettingsSummary();
+    notifyOtaKitReady();
   }
 
   if (!templateImg.complete) {

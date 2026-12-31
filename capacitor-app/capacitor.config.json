@@ -10,5 +10,15 @@
   "android": {
     "allowMixedContent": false,
     "captureInput": true
+  },
+  "plugins": {
+    "OtaKit": {
+      "appId": "YOUR_OTAKIT_APP_ID",
+      "launchPolicy": "apply-staged",
+      "resumePolicy": "shadow",
+      "runtimePolicy": "immediate",
+      "checkInterval": 600000,
+      "appReadyTimeout": 10000
+    }
   }
 }

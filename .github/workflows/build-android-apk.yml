@@ -1,3 +1,14 @@
+# Rebuild this APK whenever native plugins or Capacitor config change.
+# For web-only updates (HTML/CSS/JS inside capacitor-app/www/), push via OtaKit instead:
+#   1. Replace YOUR_OTAKIT_APP_ID in capacitor-app/capacitor.config.json with your app ID.
+#   2. Authenticate once (from capacitor-app/):
+#        npx @otakit/cli login
+#      (Or set OTAKIT_TOKEN in CI secrets / env.)
+#   3. Upload & release immediately to the base channel:
+#        npx @otakit/cli upload --release
+#      Or upload first and promote later:
+#        npx @otakit/cli upload
+#        npx @otakit/cli release <bundleId> --channel <channel>
 name: Build Android Debug APK
 
 on:
