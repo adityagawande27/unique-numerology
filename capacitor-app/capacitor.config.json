@@ -13,7 +13,7 @@
   },
   "plugins": {
     "OtaKit": {
-      "appId": "YOUR_OTAKIT_APP_ID",
+      "appId": "0027f7a4-4c84-4532-9f7f-eab9774685b3",
       "launchPolicy": "apply-staged",
       "resumePolicy": "shadow",
       "runtimePolicy": "immediate",
